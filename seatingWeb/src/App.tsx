@@ -250,44 +250,45 @@ export default function App() {
   function renderColumn(ci: number) {
     const col = seats[ci]
     return (
-      <div key={ci} className="flex flex-col gap-3">
+      <div key={ci} className="flex flex-col gap-2.5 sm:gap-3">
         {Array.from({ length: MAX_ROWS }, (_, ri) => {
           const seat = col[ri]
-          if (!seat) return <div key={ri} className="w-24 h-24" />
+          if (!seat) return <div key={ri} className="size-[4.5rem] sm:size-24" />
           const isFront = ri === 0
+          const clickable = isFront && !seat.fixed
           return (
             <div
               key={ri}
-              onClick={() => (isFront && !seat.fixed ? openModal(ci, ri) : undefined)}
+              onClick={() => (clickable ? openModal(ci, ri) : undefined)}
               className={[
-                'w-24 h-24 flex flex-col items-center justify-center rounded-2xl border-2 font-bold transition-all select-none',
+                'size-[4.5rem] sm:size-24 flex flex-col items-center justify-center rounded-[20px] select-none',
                 seat.fixed
-                  ? 'bg-amber-100 border-amber-400 text-amber-900'
+                  ? 'bg-[var(--orange-tint)] ring-[1.5px] ring-[var(--orange-ring)] text-[var(--orange)]'
                   : isFront
-                  ? 'bg-sky-50 border-sky-400 text-sky-800 cursor-pointer hover:bg-sky-100 active:scale-95'
-                  : 'bg-white border-slate-200 text-slate-700',
+                  ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)] shadow-[var(--shadow-card)]'
+                  : 'bg-[var(--seat)] text-[var(--label)] shadow-[var(--shadow-card)]',
               ].join(' ')}
             >
               {seat.person !== null ? (
-                <>
-                  <span className="text-xl">{seat.person}번</span>
+                <div key={seat.person} className="seat-pop flex flex-col items-center">
+                  <span className="text-xl sm:text-2xl font-semibold tracking-[-0.01em] leading-none tabular-nums">
+                    {seat.person}
+                  </span>
+                  <span className="caption mt-1 text-[var(--label-2)]">{NAMES[seat.person]}</span>
                   {seat.fixed && (
                     <button
                       onClick={e => {
                         e.stopPropagation()
                         unfix(ci, ri)
                       }}
-                      className="mt-1 text-xs text-amber-600 hover:text-red-500 underline"
+                      className="press caption mt-0.5 font-medium text-[var(--orange)] hover:opacity-70"
                     >
                       고정 해제
                     </button>
                   )}
-                  {isFront && !seat.fixed && (
-                    <span className="mt-1 text-xs text-sky-400">클릭=고정</span>
-                  )}
-                </>
+                </div>
               ) : (
-                <span className="text-sm text-slate-400">빈자리</span>
+                <span className="caption text-[var(--label-3)]">빈자리</span>
               )}
             </div>
           )
@@ -296,147 +297,207 @@ export default function App() {
     )
   }
 
+  const secondaryBtn =
+    'press h-12 px-6 rounded-full bg-[var(--fill)] hover:bg-[var(--fill-hover)] text-[var(--accent)] text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed'
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center py-10 gap-6">
-      <h1 className="text-3xl font-bold text-slate-800">자리 배치</h1>
-
-      <div className="bg-slate-700 text-white px-24 py-2 rounded-lg text-sm font-medium tracking-widest text-center">
-        칠판 (앞)
-      </div>
-
-      <div className="flex gap-3">
-        {renderColumn(0)}
-        {renderColumn(1)}
-        <div className="w-8" />
-        {renderColumn(2)}
-        {renderColumn(3)}
-      </div>
-
-      <div className="text-xs text-slate-400 tracking-widest">↑ 뒤 ↑</div>
-
-      <div className="flex items-center gap-3">
-        <label className="text-sm font-medium text-slate-600">배치 횟수</label>
-        <input
-          type="number"
-          min={1}
-          max={50}
-          value={roundCount}
-          onChange={e => setRoundCount(Math.max(1, Math.min(50, Number(e.target.value))))}
-          className="w-20 border-2 border-slate-300 focus:border-indigo-400 rounded-xl px-3 py-2 text-center text-lg font-bold outline-none"
-        />
-        <span className="text-sm text-slate-500">번</span>
-      </div>
-
-      <div className="flex gap-3">
-        <button
-          onClick={doShuffle}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          랜덤 배치
-        </button>
-        <button
-          onClick={() => printSeats()}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-slate-600 hover:bg-slate-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          내보내기
-        </button>
-        <button
-          onClick={saveCurrentAsDocument}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          문서 저장
-        </button>
-      </div>
-
-      {isAnimating && (
-        <p className="text-sm font-medium text-indigo-600">
-          {currentRound} / {roundCount} 번째 배치 중...
-        </p>
-      )}
-
-      <div className="flex gap-6 text-sm text-slate-500">
-        <span className="flex items-center gap-2">
-          <span className="w-5 h-5 inline-block rounded border-2 border-sky-400 bg-sky-50"></span>
-          앞자리 (클릭하여 고정)
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="w-5 h-5 inline-block rounded border-2 border-amber-400 bg-amber-100"></span>
-          고정된 자리
-        </span>
-      </div>
-
-      {documents.length > 0 && (
-        <div className="w-full max-w-xl bg-white rounded-2xl shadow p-5 flex flex-col gap-3">
-          <h2 className="text-lg font-bold text-slate-700">저장된 문서</h2>
-          <ul className="flex flex-col gap-2">
-            {documents.map(doc => (
-              <li
-                key={doc.id}
-                className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-4 py-2"
-              >
-                <div>
-                  <p className="font-semibold text-slate-800">{doc.name}</p>
-                  <p className="text-xs text-slate-400">{new Date(doc.savedAt).toLocaleString('ko-KR')}</p>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  <button
-                    onClick={() => loadDocument(doc)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 font-medium"
-                  >
-                    불러오기
-                  </button>
-                  <button
-                    onClick={() => printSeats(doc.seats)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium"
-                  >
-                    내보내기
-                  </button>
-                  <button
-                    onClick={() => deleteDocument(doc.id)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-red-50 text-red-500 hover:bg-red-100 font-medium"
-                  >
-                    삭제
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--label)]">
+      <header className="material sticky top-0 z-10">
+        <div className="mx-auto max-w-3xl h-12 px-4 flex items-center justify-between">
+          <span className="text-[17px] font-semibold tracking-[-0.01em]">2-1 자리 배치</span>
+          <span className="text-[13px] text-[var(--label-2)]">학생 {PEOPLE.length}명</span>
         </div>
-      )}
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pt-12 pb-20 flex flex-col items-center gap-10">
+        <section className="text-center flex flex-col gap-3">
+          <h1 className="display">자리 배치</h1>
+          <p className="text-[19px] text-[var(--label-2)] tracking-[0.005em]">
+            파란 앞자리를 눌러 고정하고, 나머지는 무작위로 섞으세요.
+          </p>
+        </section>
+
+        <section className="w-full rounded-[28px] bg-[var(--surface)] shadow-[var(--shadow-card)] px-4 py-8 sm:px-10 flex flex-col items-center gap-6">
+          <div className="w-full max-w-sm h-9 rounded-full bg-[var(--label)] text-[var(--bg)] flex items-center justify-center text-[13px] font-medium tracking-[0.04em]">
+            칠판 · 앞
+          </div>
+
+          <div className="flex gap-2.5 sm:gap-3">
+            {renderColumn(0)}
+            {renderColumn(1)}
+            <div className="w-4 sm:w-8" />
+            {renderColumn(2)}
+            {renderColumn(3)}
+          </div>
+
+          <div className="caption text-[var(--label-3)] tracking-[0.08em]">뒤</div>
+        </section>
+
+        <section className="flex flex-col items-center gap-5 w-full">
+          <div className="flex items-center gap-4">
+            <span className="text-[15px] text-[var(--label-2)]">배치 횟수</span>
+            <div className="flex items-center h-10 rounded-full bg-[var(--fill)] p-1">
+              <button
+                onClick={() => setRoundCount(n => Math.max(1, n - 1))}
+                disabled={isAnimating || roundCount <= 1}
+                aria-label="횟수 줄이기"
+                className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
+              >
+                −
+              </button>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={roundCount}
+                onChange={e => setRoundCount(Math.max(1, Math.min(50, Number(e.target.value))))}
+                className="w-12 bg-transparent text-center text-[17px] font-semibold tabular-nums outline-none"
+              />
+              <button
+                onClick={() => setRoundCount(n => Math.min(50, n + 1))}
+                disabled={isAnimating || roundCount >= 50}
+                aria-label="횟수 늘리기"
+                className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              onClick={doShuffle}
+              disabled={isAnimating}
+              className="press h-12 px-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              랜덤 배치
+            </button>
+            <button onClick={() => printSeats()} disabled={isAnimating} className={secondaryBtn}>
+              내보내기
+            </button>
+            <button onClick={saveCurrentAsDocument} disabled={isAnimating} className={secondaryBtn}>
+              문서 저장
+            </button>
+          </div>
+
+          <div className="h-5 flex items-center">
+            {isAnimating ? (
+              <div className="flex items-center gap-3">
+                <div className="w-40 h-1 rounded-full bg-[var(--fill)] overflow-hidden">
+                  <div
+                    className="h-full w-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-200 ease-out"
+                    style={{ transform: `scaleX(${currentRound / roundCount})` }}
+                  />
+                </div>
+                <span className="text-[13px] text-[var(--label-2)] tabular-nums">
+                  {currentRound} / {roundCount}
+                </span>
+              </div>
+            ) : (
+              <div className="flex gap-5 text-[13px] text-[var(--label-2)]">
+                <span className="flex items-center gap-2">
+                  <span className="size-3 rounded-[4px] ring-[1.5px] ring-[var(--accent)]" />
+                  앞자리 · 눌러서 고정
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="size-3 rounded-[4px] bg-[var(--orange-tint)] ring-[1.5px] ring-[var(--orange-ring)]" />
+                  고정된 자리
+                </span>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {documents.length > 0 && (
+          <section className="w-full max-w-xl flex flex-col gap-2">
+            <h2 className="px-4 text-[13px] font-medium uppercase tracking-[0.02em] text-[var(--label-2)]">
+              저장된 문서
+            </h2>
+            <ul className="rounded-[20px] bg-[var(--surface)] shadow-[var(--shadow-card)] overflow-hidden">
+              {documents.map((doc, i) => (
+                <li key={doc.id} className="flex items-center justify-between gap-3 pl-4 pr-3 py-3 relative">
+                  {i > 0 && <span className="absolute top-0 left-4 right-0 h-px bg-[var(--fill)]" />}
+                  <div className="min-w-0">
+                    <p className="text-[17px] tracking-[-0.01em] truncate">{doc.name}</p>
+                    <p className="text-[13px] text-[var(--label-2)]">
+                      {new Date(doc.savedAt).toLocaleString('ko-KR')}
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5 shrink-0">
+                    <button
+                      onClick={() => loadDocument(doc)}
+                      className="press h-8 px-3.5 rounded-full text-[15px] font-medium bg-[var(--accent-tint)] text-[var(--accent)]"
+                    >
+                      열기
+                    </button>
+                    <button
+                      onClick={() => printSeats(doc.seats)}
+                      className="press h-8 px-3.5 rounded-full text-[15px] font-medium bg-[var(--fill)] text-[var(--label)]"
+                    >
+                      내보내기
+                    </button>
+                    <button
+                      onClick={() => deleteDocument(doc.id)}
+                      className="press h-8 px-3.5 rounded-full text-[15px] font-medium bg-[var(--red-tint)] text-[var(--red)]"
+                    >
+                      삭제
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </main>
 
       {modal !== null && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-20">
-          <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col gap-4 w-80">
-            <h2 className="text-xl font-bold">앞자리 고정</h2>
-            <p className="text-slate-500 text-sm">
-              앞줄 {modal.col + 1}번째 열에 앉을 학생 번호를 입력하세요
-            </p>
+        <div
+          className="scrim fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-20 p-4"
+          onClick={() => setModal(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="sheet w-full max-w-sm rounded-[28px] bg-[var(--surface)] p-6 shadow-2xl flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-1">
+              <h2 className="text-[22px] font-bold tracking-[-0.015em]">앞자리 고정</h2>
+              <p className="text-[15px] text-[var(--label-2)]">
+                앞줄 {modal.col + 1}번째 자리에 앉을 학생 번호를 입력하세요.
+              </p>
+            </div>
             <input
               autoFocus
               type="number"
+              inputMode="numeric"
               value={inputVal}
               onChange={e => {
                 setInputVal(e.target.value)
                 setError('')
               }}
-              onKeyDown={e => e.key === 'Enter' && confirmFix()}
-              placeholder="번호 입력 (예: 3)"
-              className="border-2 border-slate-300 focus:border-indigo-400 rounded-xl px-4 py-2 text-lg outline-none"
+              onKeyDown={e => {
+                if (e.key === 'Enter') confirmFix()
+                if (e.key === 'Escape') setModal(null)
+              }}
+              placeholder="번호 (예: 3)"
+              className={[
+                'h-12 rounded-xl bg-[var(--fill)] px-4 text-[17px] outline-none placeholder:text-[var(--label-3)] ring-2 transition-shadow',
+                error ? 'ring-[var(--red)]' : 'ring-transparent focus:ring-[var(--accent)]',
+              ].join(' ')}
             />
-            {error && <p className="text-red-500 text-sm">{error}</p>}
-            <div className="flex gap-3 justify-end mt-2">
+            {inputVal && !error && PEOPLE.includes(parseInt(inputVal)) && (
+              <p className="-mt-2 text-[13px] text-[var(--label-2)]">{NAMES[parseInt(inputVal)]}</p>
+            )}
+            {error && <p className="-mt-2 text-[13px] text-[var(--red)]">{error}</p>}
+            <div className="grid grid-cols-2 gap-3 mt-1">
               <button
                 onClick={() => setModal(null)}
-                className="px-5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-600"
+                className="press h-12 rounded-full bg-[var(--fill)] hover:bg-[var(--fill-hover)] text-[17px] font-medium"
               >
                 취소
               </button>
               <button
                 onClick={confirmFix}
-                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                className="press h-12 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium"
               >
                 고정
               </button>
