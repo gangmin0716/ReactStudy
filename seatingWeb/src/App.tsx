@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { unlockAudio, setMuted, playTick, playDing, playJackpot } from './slotSound'
 
 const PEOPLE = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
 const COLUMN_HEIGHTS = [3, 3, 4, 4]
@@ -35,6 +36,29 @@ function shuffleArray<T>(arr: T[]): T[] {
   return a
 }
 
+// 슬롯 릴: 학생 번호가 세로로 빠르게 굴러간다
+function Reel() {
+  const [nums] = useState(() => shuffleArray(PEOPLE).slice(0, 8))
+  const [timing] = useState(() => ({ duration: 360 + Math.random() * 160, delay: Math.random() * 400 }))
+  return (
+    <div className="reel absolute inset-0 overflow-hidden rounded-[20px]">
+      <div
+        className="reel-strip"
+        style={{ animationDuration: `${timing.duration}ms`, animationDelay: `-${timing.delay}ms` }}
+      >
+        {[...nums, ...nums].map((n, i) => (
+          <div
+            key={i}
+            className="size-[4.5rem] sm:size-24 flex items-center justify-center text-xl sm:text-2xl font-semibold tabular-nums"
+          >
+            {n}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function makeInitialSeats(): Seat[][] {
   return PRESET_LAYOUT.map(col => col.map(person => ({ person, fixed: false })))
 }
@@ -65,6 +89,8 @@ export default function App() {
   const [roundCount, setRoundCount] = useState(10)
   const [isAnimating, setIsAnimating] = useState(false)
   const [currentRound, setCurrentRound] = useState(0)
+  const [spinning, setSpinning] = useState<Set<string>>(new Set())
+  const [soundOn, setSoundOn] = useState(true)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function generateOneShuffle(prev: Seat[][]): Seat[][] {
@@ -180,21 +206,52 @@ export default function App() {
       base = next
     }
 
-    setIsAnimating(true)
-    setCurrentRound(1)
+    // 고정되지 않은 자리를 앞줄부터 왼쪽→오른쪽 순서로 공개한다
+    const order: string[] = []
+    for (let ri = 0; ri < MAX_ROWS; ri++) {
+      seats.forEach((col, ci) => {
+        if (col[ri] && !col[ri].fixed) order.push(`${ci}-${ri}`)
+      })
+    }
 
-    let i = 0
-    function step() {
-      setSeats(results[i])
-      setCurrentRound(i + 1)
-      i++
-      if (i < results.length) {
-        timerRef.current = setTimeout(step, 200)
+    unlockAudio()
+    setSeats(results[results.length - 1])
+    setSpinning(new Set(order))
+    setIsAnimating(true)
+    setCurrentRound(0)
+
+    // 1단계: 배치 횟수만큼 릴이 돌아간다 (전체 1~3초)
+    const roundMs = Math.min(3000, Math.max(1000, roundCount * 120)) / roundCount
+    let r = 0
+    function spin() {
+      r++
+      setCurrentRound(r)
+      playTick()
+      timerRef.current = r < roundCount ? setTimeout(spin, roundMs) : setTimeout(reveal, 300)
+    }
+
+    // 2단계: 자리가 하나씩 띵띵띵 멈춘다
+    let k = 0
+    function reveal() {
+      const key = order[k]
+      setSpinning(prev => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+      playDing(k)
+      k++
+      if (k < order.length) {
+        timerRef.current = setTimeout(reveal, 110)
       } else {
-        setIsAnimating(false)
+        timerRef.current = setTimeout(() => {
+          playJackpot()
+          setIsAnimating(false)
+        }, 150)
       }
     }
-    timerRef.current = setTimeout(step, 0)
+
+    timerRef.current = setTimeout(spin, 0)
   }
 
   function openModal(col: number, row: number) {
@@ -255,27 +312,34 @@ export default function App() {
           const seat = col[ri]
           if (!seat) return <div key={ri} className="size-[4.5rem] sm:size-24" />
           const isFront = ri === 0
-          const clickable = isFront && !seat.fixed
+          const isSpinning = spinning.has(`${ci}-${ri}`)
+          const clickable = isFront && !seat.fixed && !isAnimating
           return (
             <div
               key={ri}
               onClick={() => (clickable ? openModal(ci, ri) : undefined)}
               className={[
-                'size-[4.5rem] sm:size-24 flex flex-col items-center justify-center rounded-[20px] select-none',
+                'relative overflow-hidden size-[4.5rem] sm:size-24 flex flex-col items-center justify-center rounded-[20px] select-none',
                 seat.fixed
                   ? 'bg-[var(--orange)] text-white'
-                  : isFront
+                  : isSpinning
+                  ? 'bg-[var(--seat)] text-[var(--label)] ring-[1.5px] ring-[var(--accent)]'
+                  : clickable
                   ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)]'
+                  : isFront
+                  ? 'bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)]'
                   : 'bg-[var(--seat)] text-[var(--label)]',
               ].join(' ')}
             >
-              {seat.person !== null ? (
+              {isSpinning ? (
+                <Reel />
+              ) : seat.person !== null ? (
                 <div key={seat.person} className="seat-pop flex flex-col items-center">
                   <span className="text-xl sm:text-2xl font-semibold tracking-[-0.01em] leading-none tabular-nums">
                     {seat.person}
                   </span>
                   <span className={`caption mt-1 ${seat.fixed ? 'text-white/85' : 'text-[var(--label-2)]'}`}>{NAMES[seat.person]}</span>
-                  {seat.fixed && (
+                  {seat.fixed && !isAnimating && (
                     <button
                       onClick={e => {
                         e.stopPropagation()
@@ -305,7 +369,18 @@ export default function App() {
       <header className="material sticky top-0 z-10">
         <div className="mx-auto max-w-3xl h-12 px-4 flex items-center justify-between">
           <span className="text-[17px] font-semibold tracking-[-0.01em]">2-1 자리 배치</span>
-          <span className="text-[13px] text-[var(--label-2)]">학생 {PEOPLE.length}명</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[13px] text-[var(--label-2)]">학생 {PEOPLE.length}명</span>
+            <button
+              onClick={() => {
+                setMuted(soundOn)
+                setSoundOn(!soundOn)
+              }}
+              className="press h-7 px-3 rounded-full bg-[var(--fill)] text-[13px] font-medium text-[var(--accent)]"
+            >
+              {soundOn ? '소리 켬' : '소리 끔'}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -370,7 +445,7 @@ export default function App() {
               disabled={isAnimating}
               className="press h-12 px-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              랜덤 배치
+              {isAnimating ? '돌리는 중…' : '랜덤 배치'}
             </button>
             <button onClick={() => printSeats()} disabled={isAnimating} className={secondaryBtn}>
               내보내기
@@ -390,7 +465,7 @@ export default function App() {
                   />
                 </div>
                 <span className="text-[13px] text-[var(--label-2)] tabular-nums">
-                  {currentRound} / {roundCount}
+                  {spinning.size > 0 && currentRound === roundCount ? '자리 공개 중' : `${currentRound} / ${roundCount}`}
                 </span>
               </div>
             ) : (

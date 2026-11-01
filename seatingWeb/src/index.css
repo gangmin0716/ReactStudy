@@ -100,12 +100,26 @@ body {
   animation: sheet-in 400ms var(--spring);
 }
 
-/* 자리가 바뀔 때 살짝 떠오르는 효과 */
+/* 자리가 정해질 때 위에서 툭 떨어지며 살짝 튕기는 효과 */
 @keyframes seat-pop {
-  from { opacity: 0.4; transform: scale(0.92); }
+  from { opacity: 0.3; transform: translateY(-45%); }
 }
 .seat-pop {
-  animation: seat-pop 160ms var(--spring);
+  animation: seat-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 슬롯 릴: 숫자 띠를 절반(한 바퀴)만큼 계속 굴린다 */
+@keyframes reel-spin {
+  to { transform: translateY(-50%); }
+}
+.reel {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 25%, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 25%, #000 75%, transparent);
+}
+.reel-strip {
+  animation: reel-spin linear infinite;
+  filter: blur(0.6px);
+  will-change: transform;
 }
 
 /* 숫자 입력 스피너 숨기기 */
@@ -122,6 +136,7 @@ input[type='number'] {
   .press:active:not(:disabled) { transform: none; }
   .sheet { animation: scrim-in 200ms ease; }
   .seat-pop { animation: scrim-in 150ms ease; }
+  .reel-strip { animation: none; filter: none; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
