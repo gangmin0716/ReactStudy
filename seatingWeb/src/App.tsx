@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react'
-import { unlockAudio, setMuted, playTick, playDing, playJackpot } from './slotSound'
+import { unlockAudio, setMuted, playTick, playDing, playJackpot, playMiss } from './slotSound'
 
 const PEOPLE = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
 const COLUMN_HEIGHTS = [3, 3, 4, 4]
@@ -59,6 +59,48 @@ function Reel() {
   )
 }
 
+const SLOT_SYMBOLS = ['7', '🍒', '🔔', '⭐️', '🍋', '💎']
+
+type SlotState = { symbols: string[]; stopped: number; jackpot: boolean; done: boolean }
+
+function SlotSymbol({ symbol }: { symbol: string }) {
+  return symbol === '7' ? (
+    <span className="text-5xl font-black text-[var(--red)] tracking-[-0.04em]">7</span>
+  ) : (
+    <span className="text-4xl">{symbol}</span>
+  )
+}
+
+// 슬롯머신 릴 하나: 멈추기 전엔 기호 띠가 굴러가고, 멈추면 결과가 툭 떨어진다
+function SlotReel({ symbol, spinning, highlight }: { symbol: string; spinning: boolean; highlight: boolean }) {
+  const [strip] = useState(() => shuffleArray(SLOT_SYMBOLS))
+  const [duration] = useState(() => 300 + Math.random() * 120)
+  return (
+    <div
+      className={[
+        'relative overflow-hidden w-20 h-28 sm:w-24 sm:h-32 rounded-[18px] bg-[var(--seat)] transition-shadow duration-300',
+        highlight ? 'ring-[3px] ring-[var(--orange)]' : '',
+      ].join(' ')}
+    >
+      {spinning ? (
+        <div className="reel absolute inset-0">
+          <div className="reel-strip" style={{ animationDuration: `${duration}ms` }}>
+            {[...strip, ...strip].map((s, i) => (
+              <div key={i} className="h-28 sm:h-32 flex items-center justify-center">
+                <SlotSymbol symbol={s} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="seat-pop h-full flex items-center justify-center">
+          <SlotSymbol symbol={symbol} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 function makeInitialSeats(): Seat[][] {
   return PRESET_LAYOUT.map(col => col.map(person => ({ person, fixed: false })))
 }
@@ -91,6 +133,8 @@ export default function App() {
   const [currentRound, setCurrentRound] = useState(0)
   const [spinning, setSpinning] = useState<Set<string>>(new Set())
   const [soundOn, setSoundOn] = useState(true)
+  const [slot, setSlot] = useState<SlotState | null>(null)
+  const [totalRounds, setTotalRounds] = useState(roundCount)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function generateOneShuffle(prev: Seat[][]): Seat[][] {
@@ -195,12 +239,51 @@ export default function App() {
     if (w) { w.document.write(html); w.document.close() }
   }
 
+  // 랜덤 배치: 슬롯머신을 먼저 돌리고, 결과에 따라 배치 횟수를 정한다
   function doShuffle() {
     if (timerRef.current) clearTimeout(timerRef.current)
+    unlockAudio()
 
+    const jackpot = Math.random() < 0.5
+    let symbols = jackpot ? ['7', '7', '7'] : []
+    while (!jackpot && (symbols.length === 0 || symbols.every(s => s === symbols[0]))) {
+      symbols = Array.from({ length: 3 }, () => SLOT_SYMBOLS[Math.floor(Math.random() * SLOT_SYMBOLS.length)])
+    }
+    setSlot({ symbols, stopped: 0, jackpot, done: false })
+    setIsAnimating(true)
+
+    // 릴이 도는 동안 틱 소리, 1.2초 뒤부터 하나씩 띵 멈춘다
+    let t = 0
+    let lastStopped = 0
+    function tick() {
+      t += 90
+      const stopped = Math.min(3, Math.max(0, Math.floor((t - 1200) / 450) + 1))
+      if (stopped !== lastStopped) {
+        lastStopped = stopped
+        playDing(stopped * 2)
+        setSlot(prev => (prev ? { ...prev, stopped } : prev))
+      } else {
+        playTick()
+      }
+      if (stopped < 3) {
+        timerRef.current = setTimeout(tick, 90)
+        return
+      }
+      if (jackpot) playJackpot()
+      else playMiss()
+      setSlot(prev => (prev ? { ...prev, done: true } : prev))
+      timerRef.current = setTimeout(() => {
+        setSlot(null)
+        startSeatSpin(roundCount + (jackpot ? 10 : 0))
+      }, 1600)
+    }
+    timerRef.current = setTimeout(tick, 90)
+  }
+
+  function startSeatSpin(rounds: number) {
     const results: Seat[][][] = []
     let base = seats
-    for (let i = 0; i < roundCount; i++) {
+    for (let i = 0; i < rounds; i++) {
       const next = generateOneShuffle(base)
       results.push(next)
       base = next
@@ -214,20 +297,19 @@ export default function App() {
       })
     }
 
-    unlockAudio()
     setSeats(results[results.length - 1])
     setSpinning(new Set(order))
-    setIsAnimating(true)
+    setTotalRounds(rounds)
     setCurrentRound(0)
 
     // 1단계: 배치 횟수만큼 릴이 돌아간다 (전체 1~3초)
-    const roundMs = Math.min(3000, Math.max(1000, roundCount * 120)) / roundCount
+    const roundMs = Math.min(3000, Math.max(1000, rounds * 120)) / rounds
     let r = 0
     function spin() {
       r++
       setCurrentRound(r)
       playTick()
-      timerRef.current = r < roundCount ? setTimeout(spin, roundMs) : setTimeout(reveal, 300)
+      timerRef.current = r < rounds ? setTimeout(spin, roundMs) : setTimeout(reveal, 300)
     }
 
     // 2단계: 자리가 하나씩 띵띵띵 멈춘다
@@ -461,11 +543,15 @@ export default function App() {
                 <div className="w-40 h-1 rounded-full bg-[var(--fill)] overflow-hidden">
                   <div
                     className="h-full w-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-200 ease-out"
-                    style={{ transform: `scaleX(${currentRound / roundCount})` }}
+                    style={{ transform: `scaleX(${currentRound / totalRounds})` }}
                   />
                 </div>
                 <span className="text-[13px] text-[var(--label-2)] tabular-nums">
-                  {spinning.size > 0 && currentRound === roundCount ? '자리 공개 중' : `${currentRound} / ${roundCount}`}
+                  {slot
+                    ? '슬롯 돌리는 중'
+                    : spinning.size > 0 && currentRound === totalRounds
+                    ? '자리 공개 중'
+                    : `${currentRound} / ${totalRounds}`}
                 </span>
               </div>
             ) : (
@@ -524,6 +610,46 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {slot !== null && (
+        <div className="scrim fixed inset-0 z-30 bg-black/70 flex items-center justify-center p-4">
+          <div className="sheet w-full max-w-sm rounded-[32px] bg-[var(--surface)] px-6 pt-7 pb-6 flex flex-col items-center gap-5">
+            <div className="text-center">
+              <p className="caption font-semibold tracking-[0.12em] text-[var(--label-2)]">SEAT SLOT</p>
+              <h2 className="text-[22px] font-bold tracking-[-0.015em]">777이면 보너스 +10회</h2>
+            </div>
+
+            <div className="flex gap-2.5 sm:gap-3 rounded-[24px] bg-[var(--bg)] p-3">
+              {slot.symbols.map((symbol, i) => (
+                <SlotReel
+                  key={i}
+                  symbol={symbol}
+                  spinning={i >= slot.stopped}
+                  highlight={slot.done && slot.jackpot}
+                />
+              ))}
+            </div>
+
+            <div className="h-14 flex flex-col items-center justify-center text-center">
+              {!slot.done ? (
+                <p className="text-[15px] text-[var(--label-2)]">돌리는 중…</p>
+              ) : slot.jackpot ? (
+                <div className="seat-pop">
+                  <p className="text-[28px] font-black tracking-[-0.02em] text-[var(--orange)]">JACKPOT!</p>
+                  <p className="text-[15px] text-[var(--label-2)]">
+                    배치 {roundCount}회 + 보너스 10회 = <b className="text-[var(--label)]">{roundCount + 10}회</b>
+                  </p>
+                </div>
+              ) : (
+                <div className="seat-pop">
+                  <p className="text-[22px] font-bold tracking-[-0.015em]">아쉽다!</p>
+                  <p className="text-[15px] text-[var(--label-2)]">배치 {roundCount}회로 돌릴게요</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {modal !== null && (
         <div

@@ -44,3 +44,9 @@ export function playDing(index: number) {
 export function playJackpot() {
   ;[1046.5, 1318.51, 1567.98, 2093].forEach((f, i) => beep(f, 0.5, 0.1, 'sine', i * 0.07))
 }
+
+// 꽝: 음이 내려가는 두 음
+export function playMiss() {
+  beep(392, 0.22, 0.1, 'triangle')
+  beep(311.13, 0.35, 0.1, 'triangle', 0.18)
+}
