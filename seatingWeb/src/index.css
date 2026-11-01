@@ -1,26 +1,24 @@
 @import "tailwindcss";
 
-/* apple-design 스킬 기반 토큰 */
+/* Apple HIG 시스템 컬러 (iOS UIKit dynamic colors) */
 :root {
-  --bg: #f5f5f7;
-  --surface: #ffffff;
-  --seat: #ffffff;
-  --label: #1d1d1f;
-  --label-2: #6e6e73;
-  --label-3: #a1a1a6;
-  --fill: rgba(120, 120, 128, 0.12);
-  --fill-hover: rgba(120, 120, 128, 0.2);
-  --accent: #0071e3;
-  --accent-hover: #0077ed;
-  --accent-tint: rgba(0, 113, 227, 0.1);
-  --orange: #c93400;
-  --orange-tint: rgba(255, 149, 0, 0.14);
-  --orange-ring: rgba(255, 149, 0, 0.55);
-  --red: #e30000;
-  --red-tint: rgba(255, 59, 48, 0.1);
-  --material: rgba(255, 255, 255, 0.72);
-  --material-edge: rgba(0, 0, 0, 0.06);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 28px rgba(0, 0, 0, 0.06);
+  --bg: #f2f2f7; /* systemGroupedBackground */
+  --surface: #ffffff; /* secondarySystemGroupedBackground */
+  --seat: #f2f2f7; /* systemGray6 */
+  --label: #000000; /* label */
+  --label-2: rgba(60, 60, 67, 0.6); /* secondaryLabel */
+  --label-3: rgba(60, 60, 67, 0.3); /* tertiaryLabel */
+  --fill: rgba(118, 118, 128, 0.12); /* tertiarySystemFill */
+  --fill-hover: rgba(120, 120, 128, 0.2); /* systemFill */
+  --separator: rgba(60, 60, 67, 0.29); /* separator */
+  --accent: #007aff; /* systemBlue */
+  --accent-hover: #0066d6;
+  --accent-tint: rgba(0, 122, 255, 0.12);
+  --orange: #ff9500; /* systemOrange */
+  --red: #ff3b30; /* systemRed */
+  --red-tint: rgba(255, 59, 48, 0.12);
+  --material: rgba(249, 249, 249, 0.94); /* 시스템 바 머티리얼 */
+  --material-edge: rgba(0, 0, 0, 0.3);
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
 
   font: 100%/1.5 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Apple SD Gothic Neo', system-ui, sans-serif;
@@ -35,23 +33,21 @@
   :root {
     --bg: #000000;
     --surface: #1c1c1e;
-    --seat: #2c2c2e;
-    --label: #f5f5f7;
-    --label-2: #98989d;
-    --label-3: #636366;
-    --fill: rgba(120, 120, 128, 0.24);
-    --fill-hover: rgba(120, 120, 128, 0.34);
+    --seat: #2c2c2e; /* systemGray5 */
+    --label: #ffffff;
+    --label-2: rgba(235, 235, 245, 0.6);
+    --label-3: rgba(235, 235, 245, 0.3);
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-hover: rgba(120, 120, 128, 0.36);
+    --separator: rgba(84, 84, 88, 0.6);
     --accent: #0a84ff;
     --accent-hover: #409cff;
-    --accent-tint: rgba(10, 132, 255, 0.18);
-    --orange: #ffb340;
-    --orange-tint: rgba(255, 159, 10, 0.18);
-    --orange-ring: rgba(255, 159, 10, 0.6);
-    --red: #ff6961;
-    --red-tint: rgba(255, 69, 58, 0.18);
-    --material: rgba(28, 28, 30, 0.72);
-    --material-edge: rgba(255, 255, 255, 0.08);
-    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --accent-tint: rgba(10, 132, 255, 0.2);
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --red-tint: rgba(255, 69, 58, 0.2);
+    --material: rgba(29, 29, 29, 0.94);
+    --material-edge: rgba(255, 255, 255, 0.15);
   }
 }
 

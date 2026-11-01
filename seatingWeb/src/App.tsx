@@ -263,10 +263,10 @@ export default function App() {
               className={[
                 'size-[4.5rem] sm:size-24 flex flex-col items-center justify-center rounded-[20px] select-none',
                 seat.fixed
-                  ? 'bg-[var(--orange-tint)] ring-[1.5px] ring-[var(--orange-ring)] text-[var(--orange)]'
+                  ? 'bg-[var(--orange)] text-white'
                   : isFront
-                  ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)] shadow-[var(--shadow-card)]'
-                  : 'bg-[var(--seat)] text-[var(--label)] shadow-[var(--shadow-card)]',
+                  ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)]'
+                  : 'bg-[var(--seat)] text-[var(--label)]',
               ].join(' ')}
             >
               {seat.person !== null ? (
@@ -274,14 +274,14 @@ export default function App() {
                   <span className="text-xl sm:text-2xl font-semibold tracking-[-0.01em] leading-none tabular-nums">
                     {seat.person}
                   </span>
-                  <span className="caption mt-1 text-[var(--label-2)]">{NAMES[seat.person]}</span>
+                  <span className={`caption mt-1 ${seat.fixed ? 'text-white/85' : 'text-[var(--label-2)]'}`}>{NAMES[seat.person]}</span>
                   {seat.fixed && (
                     <button
                       onClick={e => {
                         e.stopPropagation()
                         unfix(ci, ri)
                       }}
-                      className="press caption mt-0.5 font-medium text-[var(--orange)] hover:opacity-70"
+                      className="press caption mt-0.5 font-semibold text-white underline underline-offset-2 hover:opacity-70"
                     >
                       고정 해제
                     </button>
@@ -317,7 +317,7 @@ export default function App() {
           </p>
         </section>
 
-        <section className="w-full rounded-[28px] bg-[var(--surface)] shadow-[var(--shadow-card)] px-4 py-8 sm:px-10 flex flex-col items-center gap-6">
+        <section className="w-full rounded-[28px] bg-[var(--surface)] px-4 py-8 sm:px-10 flex flex-col items-center gap-6">
           <div className="w-full max-w-sm h-9 rounded-full bg-[var(--label)] text-[var(--bg)] flex items-center justify-center text-[13px] font-medium tracking-[0.04em]">
             칠판 · 앞
           </div>
@@ -400,7 +400,7 @@ export default function App() {
                   앞자리 · 눌러서 고정
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className="size-3 rounded-[4px] bg-[var(--orange-tint)] ring-[1.5px] ring-[var(--orange-ring)]" />
+                  <span className="size-3 rounded-[4px] bg-[var(--orange)]" />
                   고정된 자리
                 </span>
               </div>
@@ -413,10 +413,10 @@ export default function App() {
             <h2 className="px-4 text-[13px] font-medium uppercase tracking-[0.02em] text-[var(--label-2)]">
               저장된 문서
             </h2>
-            <ul className="rounded-[20px] bg-[var(--surface)] shadow-[var(--shadow-card)] overflow-hidden">
+            <ul className="rounded-[20px] bg-[var(--surface)] overflow-hidden">
               {documents.map((doc, i) => (
                 <li key={doc.id} className="flex items-center justify-between gap-3 pl-4 pr-3 py-3 relative">
-                  {i > 0 && <span className="absolute top-0 left-4 right-0 h-px bg-[var(--fill)]" />}
+                  {i > 0 && <span className="absolute top-0 left-4 right-0 h-px bg-[var(--separator)]" />}
                   <div className="min-w-0">
                     <p className="text-[17px] tracking-[-0.01em] truncate">{doc.name}</p>
                     <p className="text-[13px] text-[var(--label-2)]">
@@ -457,7 +457,7 @@ export default function App() {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="sheet w-full max-w-sm rounded-[28px] bg-[var(--surface)] p-6 shadow-2xl flex flex-col gap-4"
+            className="sheet w-full max-w-sm rounded-[28px] bg-[var(--surface)] p-6 flex flex-col gap-4"
           >
             <div className="flex flex-col gap-1">
               <h2 className="text-[22px] font-bold tracking-[-0.015em]">앞자리 고정</h2>
