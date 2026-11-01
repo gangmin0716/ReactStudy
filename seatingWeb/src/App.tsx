@@ -27,24 +27,44 @@ const PRESET_LAYOUT: (number | null)[][] = [
 
 const DOCUMENTS_STORAGE_KEY = 'seatingweb.documents'
 
+// 0 이상 n 미만의 정수를 균등하게 뽑는다.
+// Math.random(의사난수) 대신 브라우저의 암호학적 난수(crypto.getRandomValues)를 쓰고,
+// 나머지 연산 편향이 생기지 않도록 범위를 넘는 값은 버리고 다시 뽑는다.
+function randomInt(n: number): number {
+  const limit = Math.floor(0x100000000 / n) * n
+  const buf = new Uint32Array(1)
+  do {
+    crypto.getRandomValues(buf)
+  } while (buf[0] >= limit)
+  return buf[0] % n
+}
+
+// Fisher–Yates 셔플: 모든 순서가 정확히 같은 확률로 나온다
 function shuffleArray<T>(arr: T[]): T[] {
   const a = [...arr]
-  for  (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1)
     ;[a[i], a[j]] = [a[j], a[i]]
   }
   return a
 }
 
 // 슬롯 릴: 학생 번호가 세로로 빠르게 굴러간다
-function Reel() {
+// slow: 0이면 기본 속도, 올라갈수록 느려진다 (마지막 줄 연출용)
+const SLOW_MULTIPLIER = [1, 1.8, 3, 5, 8]
+
+function Reel({ slow = 0 }: { slow?: number }) {
   const [nums] = useState(() => shuffleArray(PEOPLE).slice(0, 8))
   const [timing] = useState(() => ({ duration: 360 + Math.random() * 160, delay: Math.random() * 400 }))
   return (
     <div className="reel absolute inset-0 overflow-hidden rounded-[20px]">
       <div
         className="reel-strip"
-        style={{ animationDuration: `${timing.duration}ms`, animationDelay: `-${timing.delay}ms` }}
+        style={{
+          animationDuration: `${timing.duration * SLOW_MULTIPLIER[slow]}ms`,
+          animationDelay: `-${timing.delay}ms`,
+          filter: slow >= 2 ? 'none' : undefined,
+        }}
       >
         {[...nums, ...nums].map((n, i) => (
           <div
@@ -135,6 +155,9 @@ export default function App() {
   const [soundOn, setSoundOn] = useState(true)
   const [slot, setSlot] = useState<SlotState | null>(null)
   const [totalRounds, setTotalRounds] = useState(roundCount)
+  const [isBonus, setIsBonus] = useState(false)
+  const [slowRow, setSlowRow] = useState<number | null>(null)
+  const [slowLevel, setSlowLevel] = useState(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function generateOneShuffle(prev: Seat[][]): Seat[][] {
@@ -239,18 +262,22 @@ export default function App() {
     if (w) { w.document.write(html); w.document.close() }
   }
 
-  // 랜덤 배치: 슬롯머신을 먼저 돌리고, 결과에 따라 배치 횟수를 정한다
+  // 랜덤 배치: 입력한 횟수만큼 자리를 섞은 뒤 슬롯머신을 돌리고, 777이면 보너스로 10회 더 섞는다
   function doShuffle() {
     if (timerRef.current) clearTimeout(timerRef.current)
     unlockAudio()
+    setIsAnimating(true)
+    setIsBonus(false)
+    startSeatSpin(roundCount, seats, runSlot)
+  }
 
-    const jackpot = Math.random() < 0.5
+  function runSlot(base: Seat[][]) {
+    const jackpot = randomInt(10) < 7 // 777 확률 70%, 꽝 30%
     let symbols = jackpot ? ['7', '7', '7'] : []
     while (!jackpot && (symbols.length === 0 || symbols.every(s => s === symbols[0]))) {
-      symbols = Array.from({ length: 3 }, () => SLOT_SYMBOLS[Math.floor(Math.random() * SLOT_SYMBOLS.length)])
+      symbols = Array.from({ length: 3 }, () => SLOT_SYMBOLS[randomInt(SLOT_SYMBOLS.length)])
     }
     setSlot({ symbols, stopped: 0, jackpot, done: false })
-    setIsAnimating(true)
 
     // 릴이 도는 동안 틱 소리, 1.2초 뒤부터 하나씩 띵 멈춘다
     let t = 0
@@ -274,31 +301,43 @@ export default function App() {
       setSlot(prev => (prev ? { ...prev, done: true } : prev))
       timerRef.current = setTimeout(() => {
         setSlot(null)
-        startSeatSpin(roundCount + (jackpot ? 10 : 0))
+        if (jackpot) {
+          setIsBonus(true)
+          startSeatSpin(10, base, () => {
+            playJackpot()
+            setIsAnimating(false)
+          })
+        } else {
+          setIsAnimating(false)
+        }
       }, 1600)
     }
     timerRef.current = setTimeout(tick, 90)
   }
 
-  function startSeatSpin(rounds: number) {
+  // 자리 릴을 rounds번 돌린 뒤 하나씩 공개하고, 끝나면 최종 배치를 onDone에 넘긴다
+  function startSeatSpin(rounds: number, start: Seat[][], onDone: (final: Seat[][]) => void) {
     const results: Seat[][][] = []
-    let base = seats
+    let base = start
     for (let i = 0; i < rounds; i++) {
       const next = generateOneShuffle(base)
       results.push(next)
       base = next
     }
 
-    // 고정되지 않은 자리를 앞줄부터 왼쪽→오른쪽 순서로 공개한다
-    const order: string[] = []
+    // 고정되지 않은 자리를 줄(행) 단위 그룹으로 묶는다: 앞줄 → 뒷줄
+    const groups: { row: number; keys: string[] }[] = []
     for (let ri = 0; ri < MAX_ROWS; ri++) {
-      seats.forEach((col, ci) => {
-        if (col[ri] && !col[ri].fixed) order.push(`${ci}-${ri}`)
+      const keys: string[] = []
+      start.forEach((col, ci) => {
+        if (col[ri] && !col[ri].fixed) keys.push(`${ci}-${ri}`)
       })
+      if (keys.length > 0) groups.push({ row: ri, keys })
     }
 
-    setSeats(results[results.length - 1])
-    setSpinning(new Set(order))
+    const final = results[results.length - 1]
+    setSeats(final)
+    setSpinning(new Set(groups.flatMap(g => g.keys)))
     setTotalRounds(rounds)
     setCurrentRound(0)
 
@@ -309,28 +348,53 @@ export default function App() {
       r++
       setCurrentRound(r)
       playTick()
-      timerRef.current = r < rounds ? setTimeout(spin, roundMs) : setTimeout(reveal, 300)
+      if (r < rounds) timerRef.current = setTimeout(spin, roundMs)
+      else runSteps()
     }
 
-    // 2단계: 자리가 하나씩 띵띵띵 멈춘다
-    let k = 0
-    function reveal() {
-      const key = order[k]
+    // 2단계: 줄마다 슬롯처럼 멈춘다. 마지막(맨 뒷)줄은 점점 느려지다가 멈춘다
+    const steps: [number, () => void][] = []
+    const stopSeat = (key: string) =>
       setSpinning(prev => {
         const next = new Set(prev)
         next.delete(key)
         return next
       })
-      playDing(k)
-      k++
-      if (k < order.length) {
-        timerRef.current = setTimeout(reveal, 110)
+
+    groups.forEach((group, gi) => {
+      const isLast = gi === groups.length - 1
+      if (isLast) {
+        // 감속 단계: [느림 단계, 틱 간격, 틱 횟수]
+        const slowdown: [number, number, number][] = [[1, 160, 5], [2, 260, 4], [3, 420, 3], [4, 650, 2]]
+        steps.push([300, () => setSlowRow(group.row)])
+        for (const [level, gap, count] of slowdown) {
+          steps.push([0, () => setSlowLevel(level)])
+          for (let i = 0; i < count; i++) steps.push([gap, playTick])
+        }
       } else {
-        timerRef.current = setTimeout(() => {
-          playJackpot()
-          setIsAnimating(false)
-        }, 150)
+        for (let i = 0; i < 6; i++) steps.push([gi === 0 && i === 0 ? 300 : 100, playTick])
       }
+      group.keys.forEach((key, i) => {
+        steps.push([i === 0 ? 150 : 70, () => {
+          stopSeat(key)
+          playDing(gi * 3 + i)
+        }])
+      })
+    })
+    steps.push([0, () => {
+      setSlowRow(null)
+      setSlowLevel(0)
+    }])
+    steps.push([500, () => onDone(final)])
+
+    let si = 0
+    function runSteps() {
+      if (si >= steps.length) return
+      const [delay, fn] = steps[si++]
+      timerRef.current = setTimeout(() => {
+        fn()
+        runSteps()
+      }, delay)
     }
 
     timerRef.current = setTimeout(spin, 0)
@@ -405,7 +469,9 @@ export default function App() {
                 seat.fixed
                   ? 'bg-[var(--orange)] text-white'
                   : isSpinning
-                  ? 'bg-[var(--seat)] text-[var(--label)] ring-[1.5px] ring-[var(--accent)]'
+                  ? ri === slowRow
+                    ? 'bg-[var(--seat)] text-[var(--label)] ring-2 ring-[var(--orange)]'
+                    : 'bg-[var(--seat)] text-[var(--label)] ring-[1.5px] ring-[var(--accent)]'
                   : clickable
                   ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)]'
                   : isFront
@@ -414,7 +480,7 @@ export default function App() {
               ].join(' ')}
             >
               {isSpinning ? (
-                <Reel />
+                <Reel slow={ri === slowRow ? slowLevel : 0} />
               ) : seat.person !== null ? (
                 <div key={seat.person} className="seat-pop flex flex-col items-center">
                   <span className="text-xl sm:text-2xl font-semibold tracking-[-0.01em] leading-none tabular-nums">
@@ -549,9 +615,11 @@ export default function App() {
                 <span className="text-[13px] text-[var(--label-2)] tabular-nums">
                   {slot
                     ? '슬롯 돌리는 중'
+                    : slowRow !== null
+                    ? '마지막 줄 두구두구…'
                     : spinning.size > 0 && currentRound === totalRounds
                     ? '자리 공개 중'
-                    : `${currentRound} / ${totalRounds}`}
+                    : `${isBonus ? '보너스 ' : ''}${currentRound} / ${totalRounds}`}
                 </span>
               </div>
             ) : (
@@ -616,7 +684,7 @@ export default function App() {
           <div className="sheet w-full max-w-sm rounded-[32px] bg-[var(--surface)] px-6 pt-7 pb-6 flex flex-col items-center gap-5">
             <div className="text-center">
               <p className="caption font-semibold tracking-[0.12em] text-[var(--label-2)]">SEAT SLOT</p>
-              <h2 className="text-[22px] font-bold tracking-[-0.015em]">777이면 보너스 +10회</h2>
+              <h2 className="text-[22px] font-bold tracking-[-0.015em]">777이면 10회 더!</h2>
             </div>
 
             <div className="flex gap-2.5 sm:gap-3 rounded-[24px] bg-[var(--bg)] p-3">
@@ -637,13 +705,13 @@ export default function App() {
                 <div className="seat-pop">
                   <p className="text-[28px] font-black tracking-[-0.02em] text-[var(--orange)]">JACKPOT!</p>
                   <p className="text-[15px] text-[var(--label-2)]">
-                    배치 {roundCount}회 + 보너스 10회 = <b className="text-[var(--label)]">{roundCount + 10}회</b>
+                    보너스로 <b className="text-[var(--label)]">10회</b> 더 섞어요
                   </p>
                 </div>
               ) : (
                 <div className="seat-pop">
                   <p className="text-[22px] font-bold tracking-[-0.015em]">아쉽다!</p>
-                  <p className="text-[15px] text-[var(--label-2)]">배치 {roundCount}회로 돌릴게요</p>
+                  <p className="text-[15px] text-[var(--label-2)]">지금 배치로 확정!</p>
                 </div>
               )}
             </div>
