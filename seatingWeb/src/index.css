@@ -51,6 +51,16 @@
   }
 }
 
+/* 좌석 크기: 화면 높이/너비에 맞춰 줄어들어 스크롤 없이 한 화면에 들어오게 */
+:root {
+  --seat-size: clamp(3.25rem, calc((100vw - 7.5rem) / 4), 5.5rem);
+}
+@media (min-width: 768px) {
+  :root {
+    --seat-size: clamp(3.25rem, min(calc((100dvh - 15rem) / 4), calc((100vw - 29rem) / 4)), 6rem);
+  }
+}
+
 body {
   margin: 0;
   background: var(--bg);
