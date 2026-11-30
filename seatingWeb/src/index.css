@@ -164,3 +164,40 @@ input[type='number'] {
   }
   .material { background: var(--surface); }
 }
+
+/* 투네이션풍 룰렛 배너: 별 단계마다 바 색이 바뀐다 (★ 회색 → ★★ 초록 → ★★★ 파랑) */
+.roulette-bar {
+  --tier: #3a4148;
+  --tier-edge: #8a949c;
+  --tier-glow: rgba(200, 210, 220, 0.35);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(0, 0, 0, 0.25) 100%),
+    var(--tier);
+  border: 2px solid var(--tier-edge);
+  box-shadow: inset 0 0 14px var(--tier-glow);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.roulette-bar[data-tier='2'] {
+  --tier: #1f5a1c;
+  --tier-edge: #6fbf3a;
+  --tier-glow: rgba(120, 230, 80, 0.45);
+}
+.roulette-bar[data-tier='3'] {
+  --tier: #0b3c94;
+  --tier-edge: #4aa3ff;
+  --tier-glow: rgba(80, 170, 255, 0.5);
+}
+.roulette-tierup {
+  animation: roulette-tierup 260ms var(--spring);
+}
+.roulette-landed {
+  animation: roulette-flash 700ms var(--spring);
+}
+@keyframes roulette-tierup {
+  0% { transform: scale(1.06); filter: brightness(1.6); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+@keyframes roulette-flash {
+  0% { transform: scale(1.08); box-shadow: inset 0 0 14px var(--tier-glow), 0 0 28px var(--tier-edge); }
+  100% { transform: scale(1); box-shadow: inset 0 0 14px var(--tier-glow), 0 0 0 transparent; }
+}

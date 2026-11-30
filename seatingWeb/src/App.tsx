@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { unlockAudio, setMuted, playTick, playDing, playJackpot, playMiss } from './slotSound'
 
 const PEOPLE = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
@@ -83,6 +83,37 @@ const SLOT_SYMBOLS = ['7', '🍒', '🔔', '⭐️', '🍋', '💎']
 
 type SlotState = { symbols: string[]; stopped: number; jackpot: boolean; done: boolean }
 
+// 랜덤 배치: 무작위 순서로 한 명씩 1~10 중 숫자(n)를 고르면 자리가 섞인다.
+// 투네이션 룰렛처럼 ★에서 시작해 별이 올라갈 수 있고(★→★★→★★★), 별 하나마다 n번씩 섞는다.
+// → 섞는 횟수 = n × 도달한 별. 처음이 제일 빠르고 별이 오를수록 조금씩 느려지다가, 마지막엔 브레이크 걸리듯 멈춘다.
+type DrawState = {
+  order: number[]
+  idx: number
+  phase: 'pick' | 'spin'
+  pick: number | null
+  stars: number
+  landed: boolean
+  progress: number
+  total: number
+}
+
+// 투네이션 룰렛 영상(5천원 룰렛, 102~111초)을 프레임 단위로 재서 맞춘 단계별 시간:
+// ★ 0.7초(가장 빠름) → ★★ 0.9초 → ★★★ 1초 → 감속하며 착지. 조금 더 빠르게 압축했다.
+const TIER_MS = [0, 600, 800, 1000]
+const LANDING_GAPS = [120, 180, 260, 380] // 마지막 몇 번은 점점 느려지며 멈춘다
+const UPGRADE_CHANCE = [0, 5, 4] // ★→★★ 50%, ★★→★★★ 40% (최종 ★ 50%, ★★ 30%, ★★★ 20%)
+const TIER_NAME = ['', '노멀', '레어', '레전드']
+
+function rollTier(): number {
+  let t = 1
+  while (t < 3 && randomInt(10) < UPGRADE_CHANCE[t]) t++
+  return t
+}
+
+function Stars({ n, className = '' }: { n: number; className?: string }) {
+  return <span className={`tracking-[-0.1em] ${className}`}>{'★'.repeat(n)}</span>
+}
+
 function SlotSymbol({ symbol }: { symbol: string }) {
   return symbol === '7' ? (
     <span className="text-5xl font-black text-[var(--red)] tracking-[-0.04em]">7</span>
@@ -155,18 +186,121 @@ export default function App() {
   const [modal, setModal] = useState<SeatPos | null>(null)
   const [inputVal, setInputVal] = useState('')
   const [error, setError] = useState('')
-  const [roundCount, setRoundCount] = useState(10)
   const [isAnimating, setIsAnimating] = useState(false)
   const [currentRound, setCurrentRound] = useState(0)
   const [spinning, setSpinning] = useState<Set<string>>(new Set())
   const [soundOn, setSoundOn] = useState(true)
   const [slot, setSlot] = useState<SlotState | null>(null)
-  const [totalRounds, setTotalRounds] = useState(roundCount)
+  const [totalRounds, setTotalRounds] = useState(10)
   const [isBonus, setIsBonus] = useState(false)
   const [slowRow, setSlowRow] = useState<number | null>(null)
   const [slowLevel, setSlowLevel] = useState(0)
+  const [draw, setDraw] = useState<DrawState | null>(null)
   const previousRef = useRef<Seat[][] | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const drawSeatsRef = useRef<Seat[][]>(seats)
+  const pickRef = useRef<(n: number) => void>(() => {})
+
+  // 키보드 1~9, 0(=10)으로 바로 고르기
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!/^[0-9]$/.test(e.key)) return
+      pickRef.current(e.key === '0' ? 10 : Number(e.key))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // 랜덤 배치: 무작위 순서로 한 명씩 숫자를 고르고(× 별 룰렛) 그만큼 섞은 뒤,
+  // 마지막에 슬롯머신을 돌려 777이면 보너스로 10회 더 섞는다
+  function startDraw() {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    unlockAudio()
+    previousRef.current = seats
+    drawSeatsRef.current = seats
+    setIsAnimating(true)
+    setIsBonus(false)
+    setDraw({
+      order: shuffleArray(PEOPLE),
+      idx: 0,
+      phase: 'pick',
+      pick: null,
+      stars: 1,
+      landed: false,
+      progress: 0,
+      total: 0,
+    })
+  }
+
+  function stopDraw() {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    setDraw(null)
+    setIsAnimating(false)
+  }
+
+  function pickNumber(n: number) {
+    if (!draw || draw.phase !== 'pick') return
+    const isLast = draw.idx === draw.order.length - 1
+    playDing(n - 1)
+    setDraw(d => (d ? { ...d, phase: 'spin', pick: n, stars: 1, landed: false, progress: 0 } : d))
+    runDrawSpin(n, rollTier(), isLast)
+  }
+  pickRef.current = pickNumber
+
+  // 별 하나마다 n번씩 섞는다(★ → ★★ → ★★★). 별이 오를 때 잠깐 멈칫하고, 마지막 몇 번은 감속.
+  // 마지막 사람의 마지막 한 번은 이전 자리·근처를 피해서 뽑는다.
+  function runDrawSpin(n: number, finalTier: number, isLast: boolean) {
+    const count = n * finalTier
+    // [이 번째 섞기 전 대기 시간, 이 섞기가 속한 별]
+    const plan: [number, number][] = []
+    for (let tier = 1; tier <= finalTier; tier++) {
+      for (let i = 0; i < n; i++) plan.push([Math.max(12, TIER_MS[tier] / n) + (tier > 1 && i === 0 ? 180 : 0), tier])
+    }
+    const tail = Math.min(LANDING_GAPS.length, plan.length)
+    for (let i = 0; i < tail; i++) {
+      plan[plan.length - tail + i][0] = Math.max(plan[plan.length - tail + i][0], LANDING_GAPS[LANDING_GAPS.length - tail + i])
+    }
+
+    let r = 0
+    let tier = 1
+    function step() {
+      const stepTier = plan[r][1]
+      r++
+      if (stepTier !== tier) {
+        tier = stepTier
+        playDing(tier * 3 + 2) // 별 업!
+      }
+      const next =
+        isLast && r === count
+          ? generateAvoiding(drawSeatsRef.current, previousRef.current ?? drawSeatsRef.current)
+          : generateOneShuffle(drawSeatsRef.current)
+      drawSeatsRef.current = next
+      setSeats(next)
+      setDraw(d => (d ? { ...d, stars: tier, progress: r } : d))
+      playTick()
+      if (r < count) {
+        timerRef.current = setTimeout(step, plan[r][0])
+        return
+      }
+      playDing(finalTier * 3 + 4)
+      setDraw(d => (d ? { ...d, landed: true } : d))
+      if (isLast) {
+        timerRef.current = setTimeout(() => {
+          setDraw(null)
+          runSlot(drawSeatsRef.current)
+        }, 500)
+        return
+      }
+      timerRef.current = setTimeout(() => {
+        setDraw(d =>
+          d
+            ? { ...d, idx: d.idx + 1, phase: 'pick', pick: null, stars: 1, landed: false, progress: 0, total: d.total + count }
+            : d
+        )
+      }, 700)
+    }
+    timerRef.current = setTimeout(step, plan[0][0])
+  }
 
   function generateOneShuffle(prev: Seat[][]): Seat[][] {
     const fixedPeople = new Set(
@@ -291,16 +425,6 @@ export default function App() {
 
     const w = window.open('', '_blank')
     if (w) { w.document.write(html); w.document.close() }
-  }
-
-  // 랜덤 배치: 입력한 횟수만큼 자리를 섞은 뒤 슬롯머신을 돌리고, 777이면 보너스로 10회 더 섞는다
-  function doShuffle() {
-    if (timerRef.current) clearTimeout(timerRef.current)
-    unlockAudio()
-    setIsAnimating(true)
-    setIsBonus(false)
-    previousRef.current = seats
-    startSeatSpin(roundCount, seats, runSlot)
   }
 
   function runSlot(base: Seat[][]) {
@@ -585,6 +709,95 @@ export default function App() {
         </section>
 
         <aside className="w-full md:w-72 lg:w-80 shrink-0 min-h-0 flex flex-col gap-4">
+          {draw !== null ? (
+            <section className="rounded-[28px] bg-[var(--surface)] p-5 flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <p className="caption font-semibold tracking-[0.12em] text-[var(--label-2)]">
+                  랜덤 배치 · {draw.idx + 1} / {draw.order.length}
+                </p>
+                <span className="text-[13px] text-[var(--label-2)] tabular-nums">
+                  총 {draw.total + (draw.phase === 'spin' ? draw.progress : 0)}회
+                </span>
+              </div>
+
+              {
+                <>
+                  <div key={draw.idx} className="seat-pop flex flex-col items-center">
+                    <span className="text-[44px] font-bold leading-none tabular-nums">{draw.order[draw.idx]}</span>
+                    <span className="text-[17px] font-semibold mt-1">{NAMES[draw.order[draw.idx]]}</span>
+                  </div>
+
+                  {draw.phase === 'pick' ? (
+                    <>
+                      <p className="text-center text-[15px] text-[var(--label-2)]">1~10 중 숫자를 골라주세요</p>
+                      <div className="grid grid-cols-5 gap-2">
+                        {Array.from({ length: 10 }, (_, i) => i + 1).map(n => (
+                          <button
+                            key={n}
+                            onClick={() => pickNumber(n)}
+                            className="press h-11 rounded-xl bg-[var(--fill)] hover:bg-[var(--accent-tint)] text-[17px] font-semibold tabular-nums"
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        onClick={() => pickNumber(randomInt(10) + 1)}
+                        className="press h-9 rounded-full text-[13px] font-medium text-[var(--accent)] bg-[var(--accent-tint)]"
+                      >
+                        아무거나 (키보드 1~0도 돼요)
+                      </button>
+                    </>
+                  ) : (
+                    // 투네이션 룰렛처럼: 별이 오를 때마다 바 색이 바뀌고(회색 → 초록 → 파랑), 멈추면 번쩍
+                    <div className="rounded-2xl bg-black px-3 pt-2 pb-3 flex flex-col items-center">
+                      <Stars
+                        key={`${draw.stars}-${draw.landed}`}
+                        n={draw.stars}
+                        className="seat-pop text-[26px] leading-none text-[#f5c542] drop-shadow-[0_0_6px_rgba(245,197,66,0.7)]"
+                      />
+                      <div
+                        key={draw.stars}
+                        data-tier={draw.stars}
+                        className={[
+                          'roulette-bar roulette-tierup mt-1 w-full h-14 rounded-xl flex flex-col items-center justify-center text-white tabular-nums',
+                          draw.landed ? 'roulette-landed' : '',
+                        ].join(' ')}
+                      >
+                        <span className="text-[19px] font-semibold leading-tight">
+                          {draw.pick} × {draw.stars} = {draw.progress}
+                          {draw.landed ? '회 확정!' : '회…'}
+                        </span>
+                        <span className="text-[11px] opacity-75">{TIER_NAME[draw.stars]}</span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              }
+
+              <div className="flex flex-wrap gap-1">
+                {draw.order.map((p, i) => (
+                  <span
+                    key={p}
+                    className={[
+                      'h-6 min-w-6 px-1.5 rounded-full text-[12px] font-semibold tabular-nums flex items-center justify-center',
+                      i < draw.idx
+                        ? 'bg-[var(--fill)] text-[var(--label-3)] line-through'
+                        : i === draw.idx
+                        ? 'bg-[var(--orange)] text-white'
+                        : 'bg-[var(--fill)] text-[var(--label)]',
+                    ].join(' ')}
+                  >
+                    {p}
+                  </span>
+                ))}
+              </div>
+
+              <button onClick={stopDraw} className={secondaryBtn}>
+                그만하기
+              </button>
+            </section>
+          ) : (
           <section className="rounded-[28px] bg-[var(--surface)] p-5 flex flex-col gap-4">
             <div className="flex flex-col gap-1">
               <h1 className="text-[28px] font-bold leading-tight tracking-[-0.02em]">자리 배치</h1>
@@ -593,39 +806,9 @@ export default function App() {
               </p>
             </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-[15px] text-[var(--label-2)]">배치 횟수</span>
-              <div className="flex items-center h-10 rounded-full bg-[var(--fill)] p-1">
-                <button
-                  onClick={() => setRoundCount(n => Math.max(1, n - 1))}
-                  disabled={isAnimating || roundCount <= 1}
-                  aria-label="횟수 줄이기"
-                  className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
-                >
-                  −
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={roundCount}
-                  onChange={e => setRoundCount(Math.max(1, Math.min(50, Number(e.target.value))))}
-                  className="w-12 bg-transparent text-center text-[17px] font-semibold tabular-nums outline-none"
-                />
-                <button
-                  onClick={() => setRoundCount(n => Math.min(50, n + 1))}
-                  disabled={isAnimating || roundCount >= 50}
-                  aria-label="횟수 늘리기"
-                  className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
             <div className="flex flex-col gap-2.5">
               <button
-                onClick={doShuffle}
+                onClick={startDraw}
                 disabled={isAnimating}
                 className="press h-12 w-full rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -674,6 +857,7 @@ export default function App() {
               )}
             </div>
           </section>
+          )}
 
           {documents.length > 0 && (
             <section className="min-h-0 flex flex-col gap-2">
