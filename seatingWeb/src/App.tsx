@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { unlockAudio, setMuted, playTick, playDing, playJackpot, playMiss } from './slotSound'
 
 const PEOPLE = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]
 const COLUMN_HEIGHTS = [3, 3, 4, 4]
@@ -26,13 +27,105 @@ const PRESET_LAYOUT: (number | null)[][] = [
 
 const DOCUMENTS_STORAGE_KEY = 'seatingweb.documents'
 
+// 0 이상 n 미만의 정수를 균등하게 뽑는다.
+// Math.random(의사난수) 대신 브라우저의 암호학적 난수(crypto.getRandomValues)를 쓰고,
+// 나머지 연산 편향이 생기지 않도록 범위를 넘는 값은 버리고 다시 뽑는다.
+function randomInt(n: number): number {
+  const limit = Math.floor(0x100000000 / n) * n
+  const buf = new Uint32Array(1)
+  do {
+    crypto.getRandomValues(buf)
+  } while (buf[0] >= limit)
+  return buf[0] % n
+}
+
+// Fisher–Yates 셔플: 모든 순서가 정확히 같은 확률로 나온다
 function shuffleArray<T>(arr: T[]): T[] {
   const a = [...arr]
-  for  (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1)
     ;[a[i], a[j]] = [a[j], a[i]]
   }
   return a
+}
+
+// 슬롯 릴: 학생 번호가 세로로 빠르게 굴러간다
+// slow: 0이면 기본 속도, 올라갈수록 느려진다 (마지막 줄 연출용)
+const SLOW_MULTIPLIER = [1, 1.8, 3, 5, 8]
+
+function Reel({ slow = 0 }: { slow?: number }) {
+  const [nums] = useState(() => shuffleArray(PEOPLE).slice(0, 8))
+  const [timing] = useState(() => ({ duration: 360 + Math.random() * 160, delay: Math.random() * 400 }))
+  return (
+    <div className="reel absolute inset-0 overflow-hidden rounded-[20px]">
+      <div
+        className="reel-strip"
+        style={{
+          animationDuration: `${timing.duration * SLOW_MULTIPLIER[slow]}ms`,
+          animationDelay: `-${timing.delay}ms`,
+          filter: slow >= 2 ? 'none' : undefined,
+        }}
+      >
+        {[...nums, ...nums].map((n, i) => (
+          <div
+            key={i}
+            className="size-[var(--seat-size)] flex items-center justify-center text-xl sm:text-2xl font-semibold tabular-nums"
+          >
+            {n}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const SLOT_SYMBOLS = ['7', '🍒', '🔔', '⭐️', '🍋', '💎']
+
+type SlotState = { symbols: string[]; stopped: number; jackpot: boolean; done: boolean }
+
+function SlotSymbol({ symbol }: { symbol: string }) {
+  return symbol === '7' ? (
+    <span className="text-5xl font-black text-[var(--red)] tracking-[-0.04em]">7</span>
+  ) : (
+    <span className="text-4xl">{symbol}</span>
+  )
+}
+
+// 슬롯머신 릴 하나: 멈추기 전엔 기호 띠가 굴러가고, 멈추면 결과가 툭 떨어진다
+function SlotReel({ symbol, spinning, highlight }: { symbol: string; spinning: boolean; highlight: boolean }) {
+  const [strip] = useState(() => shuffleArray(SLOT_SYMBOLS))
+  const [duration] = useState(() => 300 + Math.random() * 120)
+  return (
+    <div
+      className={[
+        'relative overflow-hidden w-20 h-28 sm:w-24 sm:h-32 rounded-[18px] bg-[var(--seat)] transition-shadow duration-300',
+        highlight ? 'ring-[3px] ring-[var(--orange)]' : '',
+      ].join(' ')}
+    >
+      {spinning ? (
+        <div className="reel absolute inset-0">
+          <div className="reel-strip" style={{ animationDuration: `${duration}ms` }}>
+            {[...strip, ...strip].map((s, i) => (
+              <div key={i} className="h-28 sm:h-32 flex items-center justify-center">
+                <SlotSymbol symbol={s} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="seat-pop h-full flex items-center justify-center">
+          <SlotSymbol symbol={symbol} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// 실제 교실 좌표: 2·3열 사이 통로를 한 칸으로 쳐서, 통로 건너편은 '근처'로 보지 않는다
+const COL_X = [0, 1, 3, 4]
+
+function isNear(a: SeatPos, b: SeatPos): boolean {
+  return Math.abs(COL_X[a.col] - COL_X[b.col]) <= 1 && Math.abs(a.row - b.row) <= 1
 }
 
 function makeInitialSeats(): Seat[][] {
@@ -65,6 +158,14 @@ export default function App() {
   const [roundCount, setRoundCount] = useState(10)
   const [isAnimating, setIsAnimating] = useState(false)
   const [currentRound, setCurrentRound] = useState(0)
+  const [spinning, setSpinning] = useState<Set<string>>(new Set())
+  const [soundOn, setSoundOn] = useState(true)
+  const [slot, setSlot] = useState<SlotState | null>(null)
+  const [totalRounds, setTotalRounds] = useState(roundCount)
+  const [isBonus, setIsBonus] = useState(false)
+  const [slowRow, setSlowRow] = useState<number | null>(null)
+  const [slowLevel, setSlowLevel] = useState(0)
+  const previousRef = useRef<Seat[][] | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function generateOneShuffle(prev: Seat[][]): Seat[][] {
@@ -76,6 +177,29 @@ export default function App() {
     return prev.map(col =>
       col.map(seat => (seat.fixed ? seat : { person: free[fi++] ?? null, fixed: false }))
     )
+  }
+
+  // 이전 배치(avoid)와 비교해 같은 자리·바로 옆(대각선 포함) 자리에 다시 앉는 사람이 없도록 섞는다.
+  // 조건을 만족하는 배치 중에서 무작위로 고르고, 고정석 때문에 불가능하면 '같은 자리만 피하기'로 완화한다.
+  function generateAvoiding(prev: Seat[][], avoid: Seat[][]): Seat[][] {
+    const oldPos = new Map<number, SeatPos>()
+    avoid.forEach((col, ci) => col.forEach((s, ri) => s.person !== null && oldPos.set(s.person, { col: ci, row: ri })))
+
+    const rules: ((a: SeatPos, b: SeatPos) => boolean)[] = [isNear, (a, b) => a.col === b.col && a.row === b.row]
+    for (const blocked of rules) {
+      for (let tries = 0; tries < 200000; tries++) {
+        const next = generateOneShuffle(prev)
+        const ok = next.every((col, ci) =>
+          col.every((s, ri) => {
+            if (s.fixed || s.person === null) return true
+            const old = oldPos.get(s.person)
+            return !old || !blocked(old, { col: ci, row: ri })
+          })
+        )
+        if (ok) return next
+      }
+    }
+    return generateOneShuffle(prev)
   }
 
   function saveCurrentAsDocument() {
@@ -169,32 +293,145 @@ export default function App() {
     if (w) { w.document.write(html); w.document.close() }
   }
 
+  // 랜덤 배치: 입력한 횟수만큼 자리를 섞은 뒤 슬롯머신을 돌리고, 777이면 보너스로 10회 더 섞는다
   function doShuffle() {
     if (timerRef.current) clearTimeout(timerRef.current)
+    unlockAudio()
+    setIsAnimating(true)
+    setIsBonus(false)
+    previousRef.current = seats
+    startSeatSpin(roundCount, seats, runSlot)
+  }
 
+  function runSlot(base: Seat[][]) {
+    const jackpot = randomInt(10) < 7 // 777 확률 70%, 꽝 30%
+    let symbols = jackpot ? ['7', '7', '7'] : []
+    while (!jackpot && (symbols.length === 0 || symbols.every(s => s === symbols[0]))) {
+      symbols = Array.from({ length: 3 }, () => SLOT_SYMBOLS[randomInt(SLOT_SYMBOLS.length)])
+    }
+    setSlot({ symbols, stopped: 0, jackpot, done: false })
+
+    // 릴이 도는 동안 틱 소리, 1.2초 뒤부터 하나씩 띵 멈춘다
+    let t = 0
+    let lastStopped = 0
+    function tick() {
+      t += 90
+      const stopped = Math.min(3, Math.max(0, Math.floor((t - 1200) / 450) + 1))
+      if (stopped !== lastStopped) {
+        lastStopped = stopped
+        playDing(stopped * 2)
+        setSlot(prev => (prev ? { ...prev, stopped } : prev))
+      } else {
+        playTick()
+      }
+      if (stopped < 3) {
+        timerRef.current = setTimeout(tick, 90)
+        return
+      }
+      if (jackpot) playJackpot()
+      else playMiss()
+      setSlot(prev => (prev ? { ...prev, done: true } : prev))
+      timerRef.current = setTimeout(() => {
+        setSlot(null)
+        if (jackpot) {
+          setIsBonus(true)
+          startSeatSpin(10, base, () => {
+            playJackpot()
+            setIsAnimating(false)
+          })
+        } else {
+          setIsAnimating(false)
+        }
+      }, 1600)
+    }
+    timerRef.current = setTimeout(tick, 90)
+  }
+
+  // 자리 릴을 rounds번 돌린 뒤 하나씩 공개하고, 끝나면 최종 배치를 onDone에 넘긴다
+  function startSeatSpin(rounds: number, start: Seat[][], onDone: (final: Seat[][]) => void) {
     const results: Seat[][][] = []
-    let base = seats
-    for (let i = 0; i < roundCount; i++) {
+    let base = start
+    for (let i = 0; i < rounds; i++) {
       const next = generateOneShuffle(base)
       results.push(next)
       base = next
     }
+    // 최종 결과는 랜덤 배치를 누르기 전 배치와 겹치지 않게 뽑는다
+    results[results.length - 1] = generateAvoiding(start, previousRef.current ?? start)
 
-    setIsAnimating(true)
-    setCurrentRound(1)
-
-    let i = 0
-    function step() {
-      setSeats(results[i])
-      setCurrentRound(i + 1)
-      i++
-      if (i < results.length) {
-        timerRef.current = setTimeout(step, 200)
-      } else {
-        setIsAnimating(false)
-      }
+    // 고정되지 않은 자리를 줄(행) 단위 그룹으로 묶는다: 앞줄 → 뒷줄
+    const groups: { row: number; keys: string[] }[] = []
+    for (let ri = 0; ri < MAX_ROWS; ri++) {
+      const keys: string[] = []
+      start.forEach((col, ci) => {
+        if (col[ri] && !col[ri].fixed) keys.push(`${ci}-${ri}`)
+      })
+      if (keys.length > 0) groups.push({ row: ri, keys })
     }
-    timerRef.current = setTimeout(step, 0)
+
+    const final = results[results.length - 1]
+    setSeats(final)
+    setSpinning(new Set(groups.flatMap(g => g.keys)))
+    setTotalRounds(rounds)
+    setCurrentRound(0)
+
+    // 1단계: 배치 횟수만큼 릴이 돌아간다 (전체 1~3초)
+    const roundMs = Math.min(3000, Math.max(1000, rounds * 120)) / rounds
+    let r = 0
+    function spin() {
+      r++
+      setCurrentRound(r)
+      playTick()
+      if (r < rounds) timerRef.current = setTimeout(spin, roundMs)
+      else runSteps()
+    }
+
+    // 2단계: 줄마다 슬롯처럼 멈춘다. 마지막(맨 뒷)줄은 점점 느려지다가 멈춘다
+    const steps: [number, () => void][] = []
+    const stopSeat = (key: string) =>
+      setSpinning(prev => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+
+    groups.forEach((group, gi) => {
+      const isLast = gi === groups.length - 1
+      if (isLast) {
+        // 감속 단계: [느림 단계, 틱 간격, 틱 횟수]
+        const slowdown: [number, number, number][] = [[1, 160, 5], [2, 260, 4], [3, 420, 3], [4, 650, 2]]
+        steps.push([300, () => setSlowRow(group.row)])
+        for (const [level, gap, count] of slowdown) {
+          steps.push([0, () => setSlowLevel(level)])
+          for (let i = 0; i < count; i++) steps.push([gap, playTick])
+        }
+      } else {
+        for (let i = 0; i < 6; i++) steps.push([gi === 0 && i === 0 ? 300 : 100, playTick])
+      }
+      group.keys.forEach((key, i) => {
+        steps.push([i === 0 ? 150 : 70, () => {
+          stopSeat(key)
+          playDing(gi * 3 + i)
+        }])
+      })
+    })
+    steps.push([0, () => {
+      setSlowRow(null)
+      setSlowLevel(0)
+    }])
+    steps.push([500, () => onDone(final)])
+
+    let si = 0
+    function runSteps() {
+      if (si >= steps.length) return
+      const [delay, fn] = steps[si++]
+      timerRef.current = setTimeout(() => {
+        fn()
+        runSteps()
+      }, delay)
+    }
+
+    timerRef.current = setTimeout(spin, 0)
   }
 
   function openModal(col: number, row: number) {
@@ -250,44 +487,54 @@ export default function App() {
   function renderColumn(ci: number) {
     const col = seats[ci]
     return (
-      <div key={ci} className="flex flex-col gap-3">
+      <div key={ci} className="flex flex-col gap-2.5 sm:gap-3">
         {Array.from({ length: MAX_ROWS }, (_, ri) => {
           const seat = col[ri]
-          if (!seat) return <div key={ri} className="w-24 h-24" />
+          if (!seat) return <div key={ri} className="size-[var(--seat-size)]" />
           const isFront = ri === 0
+          const isSpinning = spinning.has(`${ci}-${ri}`)
+          const clickable = isFront && !seat.fixed && !isAnimating
           return (
             <div
               key={ri}
-              onClick={() => (isFront && !seat.fixed ? openModal(ci, ri) : undefined)}
+              onClick={() => (clickable ? openModal(ci, ri) : undefined)}
               className={[
-                'w-24 h-24 flex flex-col items-center justify-center rounded-2xl border-2 font-bold transition-all select-none',
+                'relative overflow-hidden size-[var(--seat-size)] flex flex-col items-center justify-center rounded-[20px] select-none',
                 seat.fixed
-                  ? 'bg-amber-100 border-amber-400 text-amber-900'
+                  ? 'bg-[var(--orange)] text-white'
+                  : isSpinning
+                  ? ri === slowRow
+                    ? 'bg-[var(--seat)] text-[var(--label)] ring-2 ring-[var(--orange)]'
+                    : 'bg-[var(--seat)] text-[var(--label)] ring-[1.5px] ring-[var(--accent)]'
+                  : clickable
+                  ? 'press cursor-pointer bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)] hover:bg-[var(--accent-tint)]'
                   : isFront
-                  ? 'bg-sky-50 border-sky-400 text-sky-800 cursor-pointer hover:bg-sky-100 active:scale-95'
-                  : 'bg-white border-slate-200 text-slate-700',
+                  ? 'bg-[var(--seat)] ring-[1.5px] ring-[var(--accent)] text-[var(--label)]'
+                  : 'bg-[var(--seat)] text-[var(--label)]',
               ].join(' ')}
             >
-              {seat.person !== null ? (
-                <>
-                  <span className="text-xl">{seat.person}번</span>
-                  {seat.fixed && (
+              {isSpinning ? (
+                <Reel slow={ri === slowRow ? slowLevel : 0} />
+              ) : seat.person !== null ? (
+                <div key={seat.person} className="seat-pop flex flex-col items-center">
+                  <span className="text-xl sm:text-2xl font-semibold tracking-[-0.01em] leading-none tabular-nums">
+                    {seat.person}
+                  </span>
+                  <span className={`caption mt-1 ${seat.fixed ? 'text-white/85' : 'text-[var(--label-2)]'}`}>{NAMES[seat.person]}</span>
+                  {seat.fixed && !isAnimating && (
                     <button
                       onClick={e => {
                         e.stopPropagation()
                         unfix(ci, ri)
                       }}
-                      className="mt-1 text-xs text-amber-600 hover:text-red-500 underline"
+                      className="press caption mt-0.5 font-semibold text-white underline underline-offset-2 hover:opacity-70"
                     >
                       고정 해제
                     </button>
                   )}
-                  {isFront && !seat.fixed && (
-                    <span className="mt-1 text-xs text-sky-400">클릭=고정</span>
-                  )}
-                </>
+                </div>
               ) : (
-                <span className="text-sm text-slate-400">빈자리</span>
+                <span className="caption text-[var(--label-3)]">빈자리</span>
               )}
             </div>
           )
@@ -296,147 +543,269 @@ export default function App() {
     )
   }
 
+  const secondaryBtn =
+    'press h-11 px-4 rounded-full bg-[var(--fill)] hover:bg-[var(--fill-hover)] text-[var(--accent)] text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed'
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center py-10 gap-6">
-      <h1 className="text-3xl font-bold text-slate-800">자리 배치</h1>
+    <div className="min-h-dvh md:h-dvh flex flex-col bg-[var(--bg)] text-[var(--label)]">
+      <header className="material sticky top-0 z-10 shrink-0">
+        <div className="mx-auto max-w-6xl h-12 px-4 flex items-center justify-between">
+          <span className="text-[17px] font-semibold tracking-[-0.01em]">2-1 자리 배치</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[13px] text-[var(--label-2)]">학생 {PEOPLE.length}명</span>
+            <button
+              onClick={() => {
+                setMuted(soundOn)
+                setSoundOn(!soundOn)
+              }}
+              className="press h-7 px-3 rounded-full bg-[var(--fill)] text-[13px] font-medium text-[var(--accent)]"
+            >
+              {soundOn ? '소리 켬' : '소리 끔'}
+            </button>
+          </div>
+        </div>
+      </header>
 
-      <div className="bg-slate-700 text-white px-24 py-2 rounded-lg text-sm font-medium tracking-widest text-center">
-        칠판 (앞)
-      </div>
+      {/* 넓은 화면: 왼쪽 좌석, 오른쪽 컨트롤 — 스크롤 없이 한 화면에 */}
+      <main className="flex-1 min-h-0 mx-auto w-full max-w-6xl px-4 py-4 md:py-6 flex flex-col md:flex-row gap-4 md:gap-6">
+        <section className="flex-1 min-w-0 rounded-[28px] bg-[var(--surface)] px-4 py-5 md:px-6 flex flex-col items-center justify-center gap-4">
+          <div className="w-full max-w-sm h-8 shrink-0 rounded-full bg-[var(--label)] text-[var(--bg)] flex items-center justify-center text-[13px] font-medium tracking-[0.04em]">
+            칠판 · 앞
+          </div>
 
-      <div className="flex gap-3">
-        {renderColumn(0)}
-        {renderColumn(1)}
-        <div className="w-8" />
-        {renderColumn(2)}
-        {renderColumn(3)}
-      </div>
+          <div className="flex gap-2.5 sm:gap-3">
+            {renderColumn(0)}
+            {renderColumn(1)}
+            <div className="w-4 sm:w-8" />
+            {renderColumn(2)}
+            {renderColumn(3)}
+          </div>
 
-      <div className="text-xs text-slate-400 tracking-widest">↑ 뒤 ↑</div>
+          <div className="caption text-[var(--label-3)] tracking-[0.08em]">뒤</div>
+        </section>
 
-      <div className="flex items-center gap-3">
-        <label className="text-sm font-medium text-slate-600">배치 횟수</label>
-        <input
-          type="number"
-          min={1}
-          max={50}
-          value={roundCount}
-          onChange={e => setRoundCount(Math.max(1, Math.min(50, Number(e.target.value))))}
-          className="w-20 border-2 border-slate-300 focus:border-indigo-400 rounded-xl px-3 py-2 text-center text-lg font-bold outline-none"
-        />
-        <span className="text-sm text-slate-500">번</span>
-      </div>
+        <aside className="w-full md:w-72 lg:w-80 shrink-0 min-h-0 flex flex-col gap-4">
+          <section className="rounded-[28px] bg-[var(--surface)] p-5 flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-[28px] font-bold leading-tight tracking-[-0.02em]">자리 배치</h1>
+              <p className="text-[15px] leading-snug text-[var(--label-2)]">
+                파란 앞자리를 눌러 고정하고, 나머지는 무작위로 섞으세요.
+              </p>
+            </div>
 
-      <div className="flex gap-3">
-        <button
-          onClick={doShuffle}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          랜덤 배치
-        </button>
-        <button
-          onClick={() => printSeats()}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-slate-600 hover:bg-slate-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          내보내기
-        </button>
-        <button
-          onClick={saveCurrentAsDocument}
-          disabled={isAnimating}
-          className="px-10 py-3 bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-white text-lg font-bold rounded-2xl shadow transition-all"
-        >
-          문서 저장
-        </button>
-      </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[15px] text-[var(--label-2)]">배치 횟수</span>
+              <div className="flex items-center h-10 rounded-full bg-[var(--fill)] p-1">
+                <button
+                  onClick={() => setRoundCount(n => Math.max(1, n - 1))}
+                  disabled={isAnimating || roundCount <= 1}
+                  aria-label="횟수 줄이기"
+                  className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={roundCount}
+                  onChange={e => setRoundCount(Math.max(1, Math.min(50, Number(e.target.value))))}
+                  className="w-12 bg-transparent text-center text-[17px] font-semibold tabular-nums outline-none"
+                />
+                <button
+                  onClick={() => setRoundCount(n => Math.min(50, n + 1))}
+                  disabled={isAnimating || roundCount >= 50}
+                  aria-label="횟수 늘리기"
+                  className="press size-8 rounded-full text-xl leading-none hover:bg-[var(--surface)] disabled:opacity-30"
+                >
+                  +
+                </button>
+              </div>
+            </div>
 
-      {isAnimating && (
-        <p className="text-sm font-medium text-indigo-600">
-          {currentRound} / {roundCount} 번째 배치 중...
-        </p>
-      )}
-
-      <div className="flex gap-6 text-sm text-slate-500">
-        <span className="flex items-center gap-2">
-          <span className="w-5 h-5 inline-block rounded border-2 border-sky-400 bg-sky-50"></span>
-          앞자리 (클릭하여 고정)
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="w-5 h-5 inline-block rounded border-2 border-amber-400 bg-amber-100"></span>
-          고정된 자리
-        </span>
-      </div>
-
-      {documents.length > 0 && (
-        <div className="w-full max-w-xl bg-white rounded-2xl shadow p-5 flex flex-col gap-3">
-          <h2 className="text-lg font-bold text-slate-700">저장된 문서</h2>
-          <ul className="flex flex-col gap-2">
-            {documents.map(doc => (
-              <li
-                key={doc.id}
-                className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-4 py-2"
+            <div className="flex flex-col gap-2.5">
+              <button
+                onClick={doShuffle}
+                disabled={isAnimating}
+                className="press h-12 w-full rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <div>
-                  <p className="font-semibold text-slate-800">{doc.name}</p>
-                  <p className="text-xs text-slate-400">{new Date(doc.savedAt).toLocaleString('ko-KR')}</p>
+                {isAnimating ? '돌리는 중…' : '랜덤 배치'}
+              </button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button onClick={() => printSeats()} disabled={isAnimating} className={secondaryBtn}>
+                  내보내기
+                </button>
+                <button onClick={saveCurrentAsDocument} disabled={isAnimating} className={secondaryBtn}>
+                  문서 저장
+                </button>
+              </div>
+            </div>
+
+            <div className="h-5 flex items-center justify-center">
+              {isAnimating ? (
+                <div className="w-full flex items-center gap-3">
+                  <div className="flex-1 h-1 rounded-full bg-[var(--fill)] overflow-hidden">
+                    <div
+                      className="h-full w-full origin-left rounded-full bg-[var(--accent)] transition-transform duration-200 ease-out"
+                      style={{ transform: `scaleX(${currentRound / totalRounds})` }}
+                    />
+                  </div>
+                  <span className="text-[13px] text-[var(--label-2)] tabular-nums whitespace-nowrap">
+                    {slot
+                      ? '슬롯 돌리는 중'
+                      : slowRow !== null
+                      ? '마지막 줄 두구두구…'
+                      : spinning.size > 0 && currentRound === totalRounds
+                      ? '자리 공개 중'
+                      : `${isBonus ? '보너스 ' : ''}${currentRound} / ${totalRounds}`}
+                  </span>
                 </div>
-                <div className="flex gap-2 shrink-0">
-                  <button
-                    onClick={() => loadDocument(doc)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 font-medium"
-                  >
-                    불러오기
-                  </button>
-                  <button
-                    onClick={() => printSeats(doc.seats)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium"
-                  >
-                    내보내기
-                  </button>
-                  <button
-                    onClick={() => deleteDocument(doc.id)}
-                    className="px-3 py-1.5 text-sm rounded-lg bg-red-50 text-red-500 hover:bg-red-100 font-medium"
-                  >
-                    삭제
-                  </button>
+              ) : (
+                <div className="flex gap-4 text-[13px] text-[var(--label-2)]">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-3 rounded-[4px] ring-[1.5px] ring-[var(--accent)]" />
+                    앞자리 · 눌러서 고정
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-3 rounded-[4px] bg-[var(--orange)]" />
+                    고정된 자리
+                  </span>
                 </div>
-              </li>
-            ))}
-          </ul>
+              )}
+            </div>
+          </section>
+
+          {documents.length > 0 && (
+            <section className="min-h-0 flex flex-col gap-2">
+              <h2 className="px-4 text-[13px] font-medium tracking-[0.02em] text-[var(--label-2)]">
+                저장된 문서
+              </h2>
+              <ul className="min-h-0 overflow-y-auto rounded-[20px] bg-[var(--surface)]">
+                {documents.map((doc, i) => (
+                  <li key={doc.id} className="relative flex flex-col gap-2 px-4 py-3">
+                    {i > 0 && <span className="absolute top-0 left-4 right-0 h-px bg-[var(--separator)]" />}
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-medium tracking-[-0.01em] truncate">{doc.name}</p>
+                      <p className="text-[12px] text-[var(--label-2)]">
+                        {new Date(doc.savedAt).toLocaleString('ko-KR')}
+                      </p>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={() => loadDocument(doc)}
+                        className="press h-7 px-3 rounded-full text-[13px] font-medium bg-[var(--accent-tint)] text-[var(--accent)]"
+                      >
+                        열기
+                      </button>
+                      <button
+                        onClick={() => printSeats(doc.seats)}
+                        className="press h-7 px-3 rounded-full text-[13px] font-medium bg-[var(--fill)] text-[var(--label)]"
+                      >
+                        내보내기
+                      </button>
+                      <button
+                        onClick={() => deleteDocument(doc.id)}
+                        className="press h-7 px-3 rounded-full text-[13px] font-medium bg-[var(--red-tint)] text-[var(--red)]"
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </main>
+
+      {slot !== null && (
+        <div className="scrim fixed inset-0 z-30 bg-black/70 flex items-center justify-center p-4">
+          <div className="sheet w-full max-w-sm rounded-[32px] bg-[var(--surface)] px-6 pt-7 pb-6 flex flex-col items-center gap-5">
+            <div className="text-center">
+              <p className="caption font-semibold tracking-[0.12em] text-[var(--label-2)]">SEAT SLOT</p>
+              <h2 className="text-[22px] font-bold tracking-[-0.015em]">777이면 10회 더!</h2>
+            </div>
+
+            <div className="flex gap-2.5 sm:gap-3 rounded-[24px] bg-[var(--bg)] p-3">
+              {slot.symbols.map((symbol, i) => (
+                <SlotReel
+                  key={i}
+                  symbol={symbol}
+                  spinning={i >= slot.stopped}
+                  highlight={slot.done && slot.jackpot}
+                />
+              ))}
+            </div>
+
+            <div className="h-14 flex flex-col items-center justify-center text-center">
+              {!slot.done ? (
+                <p className="text-[15px] text-[var(--label-2)]">돌리는 중…</p>
+              ) : slot.jackpot ? (
+                <div className="seat-pop">
+                  <p className="text-[28px] font-black tracking-[-0.02em] text-[var(--orange)]">JACKPOT!</p>
+                  <p className="text-[15px] text-[var(--label-2)]">
+                    보너스로 <b className="text-[var(--label)]">10회</b> 더 섞어요
+                  </p>
+                </div>
+              ) : (
+                <div className="seat-pop">
+                  <p className="text-[22px] font-bold tracking-[-0.015em]">아쉽다!</p>
+                  <p className="text-[15px] text-[var(--label-2)]">지금 배치로 확정!</p>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       {modal !== null && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-20">
-          <div className="bg-white rounded-2xl p-8 shadow-2xl flex flex-col gap-4 w-80">
-            <h2 className="text-xl font-bold">앞자리 고정</h2>
-            <p className="text-slate-500 text-sm">
-              앞줄 {modal.col + 1}번째 열에 앉을 학생 번호를 입력하세요
-            </p>
+        <div
+          className="scrim fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-20 p-4"
+          onClick={() => setModal(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="sheet w-full max-w-sm rounded-[28px] bg-[var(--surface)] p-6 flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-1">
+              <h2 className="text-[22px] font-bold tracking-[-0.015em]">앞자리 고정</h2>
+              <p className="text-[15px] text-[var(--label-2)]">
+                앞줄 {modal.col + 1}번째 자리에 앉을 학생 번호를 입력하세요.
+              </p>
+            </div>
             <input
               autoFocus
               type="number"
+              inputMode="numeric"
               value={inputVal}
               onChange={e => {
                 setInputVal(e.target.value)
                 setError('')
               }}
-              onKeyDown={e => e.key === 'Enter' && confirmFix()}
-              placeholder="번호 입력 (예: 3)"
-              className="border-2 border-slate-300 focus:border-indigo-400 rounded-xl px-4 py-2 text-lg outline-none"
+              onKeyDown={e => {
+                if (e.key === 'Enter') confirmFix()
+                if (e.key === 'Escape') setModal(null)
+              }}
+              placeholder="번호 (예: 3)"
+              className={[
+                'h-12 rounded-xl bg-[var(--fill)] px-4 text-[17px] outline-none placeholder:text-[var(--label-3)] ring-2 transition-shadow',
+                error ? 'ring-[var(--red)]' : 'ring-transparent focus:ring-[var(--accent)]',
+              ].join(' ')}
             />
-            {error && <p className="text-red-500 text-sm">{error}</p>}
-            <div className="flex gap-3 justify-end mt-2">
+            {inputVal && !error && PEOPLE.includes(parseInt(inputVal)) && (
+              <p className="-mt-2 text-[13px] text-[var(--label-2)]">{NAMES[parseInt(inputVal)]}</p>
+            )}
+            {error && <p className="-mt-2 text-[13px] text-[var(--red)]">{error}</p>}
+            <div className="grid grid-cols-2 gap-3 mt-1">
               <button
                 onClick={() => setModal(null)}
-                className="px-5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-600"
+                className="press h-12 rounded-full bg-[var(--fill)] hover:bg-[var(--fill-hover)] text-[17px] font-medium"
               >
                 취소
               </button>
               <button
                 onClick={confirmFix}
-                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                className="press h-12 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[17px] font-medium"
               >
                 고정
               </button>
